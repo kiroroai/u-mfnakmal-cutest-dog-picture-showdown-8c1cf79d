@@ -200,16 +200,16 @@ def draw(c):
     # never reads as a second outline around the face.
     c.ellipse(cx + 26, cy + 40, 560, 500, (120, 80, 40), 20)
 
-    # -- Floppy ears: dark caramel, hanging visibly beside the head and
-    # overlapping it, so they read as ears rather than side blobs.
+    # -- Floppy ears: dark caramel, tucked close to the head and hanging
+    # down beside it, so they read as ears rather than side handles.
     for side in (-1, 1):
-        ex = cx + side * 500
-        ey = cy - 20
+        ex = cx + side * 440
+        ey = cy - 10
         ex, ey = P(ex, ey)
-        c.ellipse(ex, ey + 130, 185, 330, FUR_DARK, 255,
-                  rot=side * 0.22 + tilt, segments=56)
-        c.ellipse(ex - side * 26, ey + 150, 125, 250, FUR_LIGHT, 255,
-                  rot=side * 0.22 + tilt, segments=56)
+        c.ellipse(ex, ey + 150, 150, 320, FUR_DARK, 255,
+                  rot=side * 0.16 + tilt, segments=56)
+        c.ellipse(ex - side * 20, ey + 165, 100, 245, FUR_LIGHT, 255,
+                  rot=side * 0.16 + tilt, segments=56)
 
     # -- Shoulders / chest, raised to overlap the head's chin: the head
     # sits on a body instead of floating above a gap.
@@ -236,12 +236,8 @@ def draw(c):
         c.line(fx, fy, fx + ln * math.cos(a2), fy + ln * math.sin(a2),
                shade, width=5, a=52)
 
-    # -- Forehead tuft: three short soft strokes following the head's curve,
-    # low alpha so they read as fur, not a wire crown.
-    for dx, ln, ang0 in ((-70, 60, -0.9), (0, 70, -1.2), (70, 55, -1.5)):
-        tx, ty = P(cx + dx, cy - 445)
-        c.line(tx, ty, tx + ln * math.cos(ang0 + tilt),
-               ty + ln * math.sin(ang0 + tilt), FUR_DARK, width=7, a=80)
+    # (No forehead tuft: three test strokes read as antenna hairs, and the
+    # bare forehead is cleaner and cuter. Deleted, not reworked.)
 
     # -- Muzzle: cream, wide and soft, lower centre of the face.
     mx, my = P(cx, cy + 205)
@@ -264,11 +260,12 @@ def draw(c):
         c.arc(ex, ey - 8, 100, math.pi * 1.08, math.pi * 1.92, FUR_DEEP,
               width=6, a=110, rot=tilt)
 
-    # -- Eyebrows: two small raised cream arcs, the "surprised happy" look.
+    # -- Eyebrows: two small raised cream arcs just above the eyes, the
+    # "surprised happy" look; kept close to the eyes so they never float.
     for side in (-1, 1):
-        bx, by = P(cx + side * 205, cy - 215)
-        c.arc(bx, by, 95, math.pi * 1.15, math.pi * 1.85, FUR_LIGHT,
-              width=16, a=200, rot=tilt)
+        bx, by = P(cx + side * 205, cy - 185)
+        c.arc(bx, by, 88, math.pi * 1.2, math.pi * 1.8, FUR_LIGHT,
+              width=15, a=200, rot=tilt)
 
     # -- Nose: dark chocolate, wide and soft, with a shine spot.
     nx, ny = P(cx, cy + 130)
@@ -292,6 +289,18 @@ def draw(c):
         for dx, dy in ((150, 60), (185, 95), (160, 130)):
             wx, wy = P(cx + side * dx, cy + dy)
             c.circle(wx, wy, 5, FUR_DEEP, 120)
+
+    # -- A few soft fur strokes on the chest so the lower third is not a
+    # flat dome: short, sparse, same seed, same deterministic order.
+    for i in range(40):
+        ang = RNG.uniform(math.pi * 0.15, math.pi * 0.85)
+        fx = cx + 700 * math.cos(ang)
+        fy = (W - 60) + 500 * math.sin(ang)
+        ln = RNG.uniform(12, 28)
+        a2 = ang + math.pi / 2 + RNG.uniform(-0.3, 0.3)
+        c.line(fx, fy, fx + ln * math.cos(a2), fy + ln * math.sin(a2),
+               FUR_DARK if RNG.random() < 0.5 else FUR_LIGHT,
+               width=5, a=48)
 
     # -- Vignette: very soft darkening at the corners, keeps eyes on the dog.
     for d in range(0, 90, 3):
