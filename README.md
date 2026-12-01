@@ -8,11 +8,12 @@ An entry for the [Cutest Dog Picture Showdown](https://make.fun/c/u-mfnakmal-cut
 
 ## The picture
 
-`main.py` draws one original close-up portrait of a golden puppy, Milo,
-mid head-tilt: big glossy eyes with catchlights, a gentle smile with a
-peeking tongue, floppy ears, warm window light on a soft cream background.
-The dog is the single clear subject, drawn entirely in code. No external
-images, no text, no watermark.
+`main.py` draws one original portrait of a golden puppy, Milo, mid
+head-tilt and waving hello: big glossy eyes with catchlights, a gentle
+smile with a peeking tongue, floppy ears, a knitted red scarf, one front
+paw raised in a wave, and his red yarn ball resting at his side, on a
+warm cream background. The dog is the single clear subject, drawn
+entirely in code. No external images, no text, no watermark.
 
 ## How it works
 

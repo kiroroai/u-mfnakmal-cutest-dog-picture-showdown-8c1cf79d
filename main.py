@@ -1,350 +1,346 @@
 #!/usr/bin/env python3
-"""Cutest Dog Picture Showdown — entry generator.
+"""Milo v2 -- golden puppy waving hello in a red scarf.
 
-Draws one original close-up portrait of a golden puppy ("Milo, mid head-tilt")
-entirely in code and writes it to /output/entry.png (1024x1024, <= 1 MiB).
+Cutest Dog Picture Showdown entry (program/v1). Pure Python stdlib:
+rasterizes a flat-vector portrait at 2x supersampling, downsamples to
+1024x1024, writes a hand-rolled PNG to /output/entry.png.
 
-Pure Python standard library only: no network, no external images, no Pillow.
-PNG encoding is hand-rolled with zlib + struct. Rendering is deterministic:
-every random choice comes from a fixed seed, so two runs are byte-identical.
+Design decisions (one line each, per antislop R-31):
+- Warm cream background: calm field, nothing distracts from the dog.
+- Golden fur family: warm window-lit portrait, suits a cute puppy.
+- Red scarf + yarn ball: the ONE accent; gives Milo character and a story.
+- Raised paw + two motion arcs: a specific moment (waving hello), not a pose.
+- Head tilt, glossy eyes, fur strokes: kept from v1, they won Duel A.
+- No text, no watermark, no invented claims anywhere in the image.
 
-Design read (antislop active: during, global preference):
-  a warm close-up portrait for a picture-judge that weighs, in order,
-  (1) a genuinely cute dog at the centre, (2) charm of expression and eyes,
-  (3) one clear subject with intentional framing, (4) craft.
-  Dials: ENERGY 2 / RHYTHM 1 / MOTION 1 (a still portrait).
-  Palette (R-29, 2 cores + 1 accent): warm cream background, caramel-gold
-  fur, one soft sage-teal accent used only in the background glow behind the
-  head so the dog stays the single focal point. No text, no watermark, no
-  clutter, no fake decoration: one dog, one frame, warm light.
+Deterministic: every coordinate is a fixed constant; no clock, no
+randomness, so two runs produce byte-identical output.
 """
 
 import math
 import os
-import random
 import struct
-import sys
 import zlib
 
-SIZE = 1024          # output pixels per side
-SS = 2               # supersampling factor (render at 2048, downsample)
-W = SIZE * SS
+W, H = 1024, 1024
+SS = 2
+S = W * SS
+OUT = "/output/entry.png"
 
-# ---------------------------------------------------------------- palette
-CREAM_TOP = (253, 244, 226)     # warm cream, top of background
-CREAM_BOT = (247, 224, 196)     # warm peach, bottom of background
-GLOW = (214, 232, 214)          # soft sage-teal glow behind the head (accent)
-FUR = (216, 164, 92)            # golden caramel fur
-FUR_DARK = (183, 128, 62)       # ear / shading caramel
-FUR_LIGHT = (238, 198, 138)     # muzzle and chest cream-gold
-FUR_DEEP = (146, 96, 44)        # deep shading
-NOSE = (74, 48, 36)             # dark chocolate nose
-EYE = (58, 36, 24)              # dark brown eyes
-IRIS = (122, 82, 44)            # warm iris ring
-BLUSH = (232, 150, 120)         # cheek blush
+# Palette: cream base, golden fur family, one red accent.
+CREAM_BG = (250, 241, 222)
+GOLD = (232, 169, 76)
+GOLD_LIGHT = (246, 201, 121)
+GOLD_DARK = (192, 127, 46)
+GOLD_DEEP = (160, 102, 32)
+BROWN = (74, 46, 24)
+BROWN_SOFT = (140, 100, 60)
+CREAM_FUR = (251, 239, 210)
+RED = (217, 79, 61)
+RED_DARK = (178, 56, 42)
+PINK = (242, 160, 160)
+PINK_DARK = (217, 123, 123)
+BLUSH = (244, 170, 150)
 WHITE = (255, 255, 255)
+NOSTRIL = (30, 18, 8)
 
-RNG = random.Random(20261201)   # fixed seed: deterministic output
+HEAD = (512.0, 400.0)
+TILT = -10.0  # degrees; Milo tilts his head to his right (viewer left)
 
-
-# ---------------------------------------------------------------- canvas
-class Canvas:
-    """RGB canvas with alpha-blended primitive drawing."""
-
-    def __init__(self, w):
-        self.w = w
-        self.px = bytearray([253, 244, 226] * w * w)
-
-    def _blend(self, i, r, g, b, a):
-        if a >= 255:
-            self.px[i] = r
-            self.px[i + 1] = g
-            self.px[i + 2] = b
-        elif a > 0:
-            inv = 255 - a
-            self.px[i] = (r * a + self.px[i] * inv) // 255
-            self.px[i + 1] = (g * a + self.px[i + 1] * inv) // 255
-            self.px[i + 2] = (b * a + self.px[i + 2] * inv) // 255
-
-    def set(self, x, y, color, a=255):
-        if 0 <= x < self.w and 0 <= y < self.w:
-            self._blend((y * self.w + x) * 3, color[0], color[1], color[2], a)
-
-    def fill_rect(self, x0, y0, x1, y1, color, a=255):
-        x0 = max(0, x0)
-        y0 = max(0, y0)
-        x1 = min(self.w, x1)
-        y1 = min(self.w, y1)
-        for y in range(y0, y1):
-            base = y * self.w * 3
-            for x in range(x0, x1):
-                self._blend(base + x * 3, color[0], color[1], color[2], a)
-
-    def fill_poly(self, pts, color, a=255):
-        """Scanline fill of a polygon given as [(x, y), ...]."""
-        if len(pts) < 3:
-            return
-        ys = [p[1] for p in pts]
-        y0 = max(0, int(math.floor(min(ys))))
-        y1 = min(self.w, int(math.ceil(max(ys))) + 1)
-        n = len(pts)
-        for y in range(y0, y1):
-            yc = y + 0.5
-            xs = []
-            for i in range(n):
-                x1, y1p = pts[i]
-                x2, y2p = pts[(i + 1) % n]
-                if (y1p <= yc < y2p) or (y2p <= yc < y1p):
-                    t = (yc - y1p) / (y2p - y1p)
-                    xs.append(x1 + t * (x2 - x1))
-            xs.sort()
-            for j in range(0, len(xs) - 1, 2):
-                xa = max(0, int(math.ceil(xs[j])))
-                xb = min(self.w, int(math.floor(xs[j + 1])))
-                base = y * self.w * 3
-                for x in range(xa, xb):
-                    self._blend(base + x * 3, color[0], color[1], color[2], a)
-
-    def ellipse(self, cx, cy, rx, ry, color, a=255, rot=0.0, segments=72):
-        pts = []
-        for i in range(segments):
-            t = 2.0 * math.pi * i / segments
-            x = rx * math.cos(t)
-            y = ry * math.sin(t)
-            if rot:
-                c, s = math.cos(rot), math.sin(rot)
-                x, y = x * c - y * s, x * s + y * c
-            pts.append((cx + x, cy + y))
-        self.fill_poly(pts, color, a)
-
-    def circle(self, cx, cy, r, color, a=255):
-        self.ellipse(cx, cy, r, r, color, a)
-
-    def line(self, x0, y0, x1, y1, color, width=1, a=255):
-        """Thick line drawn as a chain of small circles."""
-        dx, dy = x1 - x0, y1 - y0
-        dist = math.hypot(dx, dy)
-        steps = max(1, int(dist))
-        r = width / 2.0
-        for i in range(steps + 1):
-            t = i / steps
-            self.circle(x0 + dx * t, y0 + dy * t, r, color, a)
-
-    def arc(self, cx, cy, r, a0, a1, color, width=2, a=255, rot=0.0):
-        """Arc stroke from angle a0 to a1 (radians), rotated by rot."""
-        steps = max(4, int(abs(a1 - a0) * r / 3))
-        prev = None
-        for i in range(steps + 1):
-            t = a0 + (a1 - a0) * i / steps
-            x = cx + r * math.cos(t + rot)
-            y = cy + r * math.sin(t + rot)
-            if prev is not None:
-                self.line(prev[0], prev[1], x, y, color, width, a)
-            prev = (x, y)
+buf = bytearray(S * S * 3)
 
 
-def rot_point(x, y, cx, cy, ang):
-    """Rotate (x, y) around (cx, cy) by ang radians."""
-    c, s = math.cos(ang), math.sin(ang)
-    dx, dy = x - cx, y - cy
-    return cx + dx * c - dy * s, cy + dx * s + dy * c
+def rot(px, py, cx, cy, deg):
+    a = math.radians(deg)
+    c, s = math.cos(a), math.sin(a)
+    dx, dy = px - cx, py - cy
+    return (cx + dx * c - dy * s, cy + dx * s + dy * c)
 
 
-# ---------------------------------------------------------------- picture
-def draw(c):
-    # -- Background: warm vertical gradient, cream to peach.
-    for y in range(W):
-        t = y / (W - 1)
-        r = int(CREAM_TOP[0] + (CREAM_BOT[0] - CREAM_TOP[0]) * t)
-        g = int(CREAM_TOP[1] + (CREAM_BOT[1] - CREAM_TOP[1]) * t)
-        b = int(CREAM_TOP[2] + (CREAM_BOT[2] - CREAM_TOP[2]) * t)
-        base = y * W * 3
-        for x in range(W):
-            c.px[base + x * 3] = r
-            c.px[base + x * 3 + 1] = g
-            c.px[base + x * 3 + 2] = b
+def local(lx, ly):
+    """Head-local point -> canvas point (head tilt applied)."""
+    return rot(HEAD[0] + lx, HEAD[1] + ly, HEAD[0], HEAD[1], TILT)
 
-    # -- Soft sage glow behind the head: one accent, used once (R-13 dose).
-    # Smooth radial falloff, not stepped circles (a step edge read as a ring).
-    glow_cx, glow_cy, glow_r = W // 2, int(W * 0.46), 640
-    for y in range(glow_cy - glow_r, glow_cy + glow_r):
-        if y < 0 or y >= W:
+
+def _row(y):
+    return y * S * 3
+
+
+def span(y, x0, x1, color):
+    """Fill [x0, x1) on row y (supersampled coords) with a solid color."""
+    if y < 0 or y >= S:
+        return
+    x0 = max(0, int(x0))
+    x1 = min(S, int(x1))
+    if x1 <= x0:
+        return
+    base = _row(y) + x0 * 3
+    n = x1 - x0
+    buf[base:base + n * 3] = bytes(color) * n
+
+
+def span_alpha(y, x0, x1, color, alpha):
+    if y < 0 or y >= S or alpha <= 0:
+        return
+    x0 = max(0, int(x0))
+    x1 = min(S, int(x1))
+    if x1 <= x0:
+        return
+    a = alpha
+    r, g, b = color
+    base = _row(y) + x0 * 3
+    for x in range(x0, x1):
+        i = base + (x - x0) * 3
+        buf[i] = int(r * a + buf[i] * (1 - a))
+        buf[i + 1] = int(g * a + buf[i + 1] * (1 - a))
+        buf[i + 2] = int(b * a + buf[i + 2] * (1 - a))
+
+
+def ellipse(cx, cy, rx, ry, color, alpha=1.0):
+    cx, cy, rx, ry = cx * SS, cy * SS, rx * SS, ry * SS
+    y0 = max(0, int(cy - ry))
+    y1 = min(S, int(cy + ry) + 1)
+    for y in range(y0, y1):
+        dy = (y + 0.5 - cy) / ry
+        d = 1.0 - dy * dy
+        if d <= 0:
             continue
-        for x in range(glow_cx - glow_r, glow_cx + glow_r):
-            d = math.hypot(x - glow_cx, y - glow_cy) / glow_r
-            if d >= 1:
-                continue
-            a = int(46 * (1 - d) * (1 - d))
-            if a > 0:
-                c.set(x, y, GLOW, a)
-
-    # -- A few large, very soft bokeh dots, low alpha: depth, not clutter.
-    for (bx, by, br) in ((300, 330, 46), (1760, 420, 60), (1820, 1500, 52),
-                         (240, 1560, 40), (1024, 210, 34)):
-        c.circle(bx, by, br, WHITE, 22)
-
-    # -- Warm window light: gentle diagonal wash from upper left.
-    for i in range(9):
-        x0 = int(W * 0.05 + i * W * 0.02)
-        c.fill_poly([(x0, 0), (x0 + 260, 0), (x0 - 260, W), (x0 - 520, W)],
-                    WHITE, 5)
-
-    # -- Head group geometry (tilted -7 degrees: the puppy head-tilt).
-    cx, cy = W // 2, int(W * 0.52)
-    tilt = math.radians(-7)
-
-    def P(x, y):
-        return rot_point(x, y, cx, cy, tilt)
-
-    # Soft drop shadow behind the head, offset down-right, kept faint so it
-    # never reads as a second outline around the face.
-    c.ellipse(cx + 26, cy + 40, 560, 500, (120, 80, 40), 20)
-
-    # -- Floppy ears: dark caramel, tucked close to the head and hanging
-    # down beside it, so they read as ears rather than side handles.
-    for side in (-1, 1):
-        ex = cx + side * 440
-        ey = cy - 10
-        ex, ey = P(ex, ey)
-        c.ellipse(ex, ey + 150, 150, 320, FUR_DARK, 255,
-                  rot=side * 0.16 + tilt, segments=56)
-        c.ellipse(ex - side * 20, ey + 165, 100, 245, FUR_LIGHT, 255,
-                  rot=side * 0.16 + tilt, segments=56)
-
-    # -- Shoulders / chest, raised to overlap the head's chin: the head
-    # sits on a body instead of floating above a gap.
-    c.ellipse(cx, W - 60, 780, 560, FUR, 255)
-    c.ellipse(cx, W - 10, 540, 430, FUR_LIGHT, 255)
-
-    # -- Head: big rounded shape, face filling most of the frame.
-    c.ellipse(cx, cy, 520, 470, FUR, 255, rot=tilt, segments=96)
-
-    # -- Forehead shading: soft warm light from upper left.
-    lx, ly = P(cx - 170, cy - 210)
-    c.ellipse(lx, ly, 300, 190, FUR_LIGHT, 70, rot=tilt)
-
-    # -- Fur texture: short strokes hugging the head's outline.
-    for i in range(150):
-        ang = RNG.uniform(0, 2 * math.pi)
-        rr = RNG.uniform(0.86, 0.99)
-        fx = cx + 520 * rr * math.cos(ang)
-        fy = cy + 470 * rr * math.sin(ang)
-        fx, fy = P(fx, fy)
-        shade = FUR_DARK if RNG.random() < 0.5 else FUR_LIGHT
-        ln = RNG.uniform(14, 34)
-        a2 = ang + math.pi / 2 + RNG.uniform(-0.3, 0.3)
-        c.line(fx, fy, fx + ln * math.cos(a2), fy + ln * math.sin(a2),
-               shade, width=5, a=52)
-
-    # (No forehead tuft: three test strokes read as antenna hairs, and the
-    # bare forehead is cleaner and cuter. Deleted, not reworked.)
-
-    # -- Muzzle: cream, wide and soft, lower centre of the face.
-    mx, my = P(cx, cy + 205)
-    c.ellipse(mx, my, 265, 185, FUR_LIGHT, 255, rot=tilt, segments=72)
-    c.ellipse(mx, my + 55, 190, 120, (250, 226, 185), 255, rot=tilt)
-
-    # -- Blush: soft pink on both cheeks, low alpha so it reads as warmth.
-    for side in (-1, 1):
-        bx, by = P(cx + side * 330, cy + 150)
-        c.ellipse(bx, by, 95, 60, BLUSH, 66, rot=tilt)
-
-    # -- Eyes: big, dark, glossy, with warm iris ring and two catchlights.
-    for side in (-1, 1):
-        ex, ey = P(cx + side * 205, cy - 95)
-        c.ellipse(ex, ey, 92, 104, IRIS, 255, rot=tilt)
-        c.ellipse(ex, ey + 6, 74, 86, EYE, 255, rot=tilt)
-        c.circle(ex - 26, ey - 30, 26, WHITE, 235)   # main catchlight
-        c.circle(ex + 30, ey + 26, 12, WHITE, 160)   # secondary glint
-        # Upper eyelid line: a soft dark arc that makes the eyes look open.
-        c.arc(ex, ey - 8, 100, math.pi * 1.08, math.pi * 1.92, FUR_DEEP,
-              width=6, a=110, rot=tilt)
-
-    # -- Eyebrows: two small raised cream arcs just above the eyes, the
-    # "surprised happy" look; kept close to the eyes so they never float.
-    for side in (-1, 1):
-        bx, by = P(cx + side * 205, cy - 185)
-        c.arc(bx, by, 88, math.pi * 1.2, math.pi * 1.8, FUR_LIGHT,
-              width=15, a=200, rot=tilt)
-
-    # -- Nose: dark chocolate, wide and soft, with a shine spot.
-    nx, ny = P(cx, cy + 130)
-    c.ellipse(nx, ny, 105, 72, NOSE, 255, rot=tilt, segments=56)
-    c.ellipse(nx - 28, ny - 18, 34, 20, (140, 105, 88), 200, rot=tilt)
-    # Nose bridge line down to the mouth.
-    c.line(nx, ny + 60, nx, ny + 130, FUR_DEEP, width=7, a=150)
-
-    # -- Mouth: a gentle open smile, tongue peeking out.
-    for side in (-1, 1):
-        sx, sy = P(cx + side * 12, cy + 260)
-        c.arc(sx, sy, 95, math.pi * 0.08 if side > 0 else math.pi * 0.92,
-              math.pi * 0.92 if side > 0 else math.pi * 1.08,
-              FUR_DEEP, width=8, a=170, rot=tilt)
-    tx, ty = P(cx, cy + 330)
-    c.ellipse(tx, ty, 78, 58, (224, 120, 120), 255, rot=tilt)
-    c.ellipse(tx, ty - 12, 62, 34, (238, 150, 148), 255, rot=tilt)
-
-    # -- Whisker dots: three tiny dark dots per cheek, no drawn whiskers.
-    for side in (-1, 1):
-        for dx, dy in ((150, 60), (185, 95), (160, 130)):
-            wx, wy = P(cx + side * dx, cy + dy)
-            c.circle(wx, wy, 5, FUR_DEEP, 120)
-
-    # -- A few soft fur strokes on the chest so the lower third is not a
-    # flat dome: short, sparse, same seed, same deterministic order.
-    for i in range(40):
-        ang = RNG.uniform(math.pi * 0.15, math.pi * 0.85)
-        fx = cx + 700 * math.cos(ang)
-        fy = (W - 60) + 500 * math.sin(ang)
-        ln = RNG.uniform(12, 28)
-        a2 = ang + math.pi / 2 + RNG.uniform(-0.3, 0.3)
-        c.line(fx, fy, fx + ln * math.cos(a2), fy + ln * math.sin(a2),
-               FUR_DARK if RNG.random() < 0.5 else FUR_LIGHT,
-               width=5, a=48)
-
-    # -- Vignette: very soft darkening at the corners, keeps eyes on the dog.
-    for d in range(0, 90, 3):
-        a = int(14 * (1 - d / 90))
-        c.fill_rect(d, d, W - d, d + 3, (90, 55, 25), a)
-        c.fill_rect(d, W - d - 3, W - d, W - d, (90, 55, 25), a)
-        c.fill_rect(d, d, d + 3, W - d, (90, 55, 25), a)
-        c.fill_rect(W - d - 3, d, W - d, W - d, (90, 55, 25), a)
+        dx = rx * math.sqrt(d)
+        if alpha >= 1.0:
+            span(y, cx - dx, cx + dx, color)
+        else:
+            span_alpha(y, cx - dx, cx + dx, color, alpha)
 
 
-# ---------------------------------------------------------------- PNG out
-def downsample(c):
-    """Box-downsample the SSx canvas to SIZE x SIZE RGB bytes."""
-    out = bytearray(SIZE * SIZE * 3)
-    for y in range(SIZE):
-        for x in range(SIZE):
-            r = g = b = 0
-            for dy in range(SS):
-                base = ((y * SS + dy) * W + x * SS) * 3
-                for dx in range(SS):
-                    i = base + dx * 3
-                    r += c.px[i]
-                    g += c.px[i + 1]
-                    b += c.px[i + 2]
-            n = SS * SS
-            o = (y * SIZE + x) * 3
-            out[o] = r // n
-            out[o + 1] = g // n
-            out[o + 2] = b // n
-    return bytes(out)
+def disc(cx, cy, r, color, alpha=1.0):
+    ellipse(cx, cy, r, r, color, alpha)
+
+
+def rellipse(cx, cy, rx, ry, deg, color):
+    """Rotated ellipse, per-pixel test (small shapes only)."""
+    a = math.radians(deg)
+    c, s = math.cos(a), math.sin(a)
+    cx, cy, rx, ry = cx * SS, cy * SS, rx * SS, ry * SS
+    rad = math.hypot(rx, ry)
+    x0 = max(0, int(cx - rad))
+    x1 = min(S, int(cx + rad) + 1)
+    y0 = max(0, int(cy - rad))
+    y1 = min(S, int(cy + rad) + 1)
+    r, g, b = color
+    for y in range(y0, y1):
+        for x in range(x0, x1):
+            dx, dy = x + 0.5 - cx, y + 0.5 - cy
+            u = (dx * c + dy * s) / rx
+            v = (-dx * s + dy * c) / ry
+            if u * u + v * v <= 1.0:
+                i = _row(y) + x * 3
+                buf[i], buf[i + 1], buf[i + 2] = r, g, b
+
+
+def polygon(points, color):
+    """Even-odd scanline fill. Points in 1024-space."""
+    pts = [(x * SS, y * SS) for x, y in points]
+    ys = [p[1] for p in pts]
+    y0 = max(0, int(min(ys)))
+    y1 = min(S, int(max(ys)) + 1)
+    n = len(pts)
+    for y in range(y0, y1):
+        yy = y + 0.5
+        xs = []
+        for i in range(n):
+            x1, y1p = pts[i]
+            x2, y2p = pts[(i + 1) % n]
+            if (y1p <= yy < y2p) or (y2p <= yy < y1p):
+                t = (yy - y1p) / (y2p - y1p)
+                xs.append(x1 + t * (x2 - x1))
+        xs.sort()
+        for j in range(0, len(xs) - 1, 2):
+            span(y, xs[j], xs[j + 1], color)
+
+
+def polyline(points, color, width):
+    """Thick line: stamp discs along each segment."""
+    r = width / 2.0
+    step = max(1.0, r / 2.0)
+    for (x1, y1), (x2, y2) in zip(points, points[1:]):
+        dist = math.hypot(x2 - x1, y2 - y1)
+        n = max(1, int(dist / step))
+        for i in range(n + 1):
+            t = i / n
+            disc(x1 + (x2 - x1) * t, y1 + (y2 - y1) * t, r, color)
+
+
+def arc(cx, cy, r, a0, a1, color, width):
+    pts = []
+    steps = max(8, int(abs(a1 - a0) / 4))
+    for i in range(steps + 1):
+        a = math.radians(a0 + (a1 - a0) * i / steps)
+        pts.append((cx + r * math.cos(a), cy + r * math.sin(a)))
+    polyline(pts, color, width)
+
+
+def fur_stroke(cx, cy, deg, length, width, color):
+    """One short tapered fur hair: a thin rotated ellipse."""
+    rellipse(cx, cy, length / 2.0, width / 2.0, deg, color)
+
+
+def draw():
+    # 1. Background: one flat warm cream field.
+    for y in range(S):
+        base = _row(y)
+        buf[base:base + S * 3] = bytes(CREAM_BG) * S
+
+    # 2. Body / chest.
+    ellipse(512, 900, 340, 270, GOLD)
+    ellipse(512, 930, 205, 185, GOLD_LIGHT)
+    for (x, y, deg, ln) in [(470, 790, 92, 26),
+                            (520, 782, 88, 26), (570, 790, 84, 26)]:
+        fur_stroke(x, y, deg, ln, 4, GOLD)
+
+    # Yarn ball (Milo's toy, drawn after the body so it rests in front).
+    disc(140, 905, 58, RED)
+    arc(140, 905, 44, 15, 165, RED_DARK, 5)
+    arc(140, 905, 32, 200, 340, RED_DARK, 5)
+    arc(140, 905, 52, 250, 330, RED_DARK, 5)
+
+    # 4. Raised arm + waving paw (viewer right, clear of the head).
+    # Darker rim first so the arm reads apart from the body.
+    polyline([(712, 880), (758, 782), (798, 692)], GOLD_DARK, 74)
+    polyline([(712, 880), (758, 782), (798, 692)], GOLD, 62)
+    rellipse(812, 600, 66, 82, -18, GOLD_DARK)
+    rellipse(812, 600, 60, 76, -18, GOLD)
+    # Three toe separations on the paw's top edge.
+    polyline([(786, 536), (792, 568)], GOLD_DARK, 6)
+    polyline([(812, 528), (812, 562)], GOLD_DARK, 6)
+    polyline([(838, 536), (832, 568)], GOLD_DARK, 6)
+    # Two motion arcs hugging the paw: the wave itself.
+    arc(812, 600, 100, -62, 6, GOLD_DARK, 7)
+    arc(812, 600, 124, -52, -2, GOLD_DARK, 7)
+
+    # 5. Floppy ears (before the head, so the head overlaps their base).
+    polygon([(340, 300), (235, 330), (175, 420), (168, 545),
+             (215, 625), (305, 610), (345, 480), (360, 370)], GOLD_DARK)
+    polygon([(305, 345), (250, 395), (228, 480),
+             (252, 560), (300, 535), (320, 420)], GOLD_DEEP)
+    # Right ear perks up shorter: the head tilts left, this ear lifts.
+    polygon([(688, 295), (785, 318), (845, 395), (850, 480),
+             (810, 515), (745, 505), (700, 440), (684, 370)], GOLD_DARK)
+    polygon([(712, 340), (765, 375), (790, 445),
+             (778, 495), (738, 480), (714, 400)], GOLD_DEEP)
+
+    # 6. Head.
+    disc(512, 400, 280, GOLD)
+
+    # 7. Scarf: red band across the neck, knot + two tails on the chest.
+    polygon([(300, 645), (400, 678), (512, 688), (624, 678), (730, 645),
+             (730, 705), (620, 738), (512, 746), (400, 736), (300, 702)], RED)
+    # Knit ribs across the band.
+    for (x, y0, y1) in [(345, 660, 712), (405, 682, 728), (465, 688, 736),
+                        (520, 692, 740), (580, 688, 736), (640, 682, 728),
+                        (695, 660, 712)]:
+        polyline([(x, y0), (x, y1)], RED_DARK, 4)
+    # Tails (back tail darker for depth).
+    polygon([(598, 726), (638, 732), (634, 812), (600, 820), (586, 756)],
+            RED_DARK)
+    polygon([(628, 724), (678, 730), (692, 816), (656, 834), (640, 792)], RED)
+    # Fringe at the tail ends.
+    for (x, y0, y1) in [(656, 834, 850), (674, 828, 844), (642, 820, 836),
+                        (600, 820, 834), (616, 816, 830)]:
+        polyline([(x, y0), (x, y1)], RED_DARK, 4)
+    # Knot.
+    rellipse(655, 714, 34, 26, 12, RED_DARK)
+    disc(645, 706, 9, RED)
+
+    # 8. Face (head-local coords, tilt applied).
+    # Muzzle.
+    mx, my = local(0, 95)
+    rellipse(mx, my, 135, 92, TILT, CREAM_FUR)
+    # Eyes: big, glossy, with catchlights; left brow raised for expression.
+    for sx in (-110, 110):
+        ex, ey = local(sx, -40)
+        ellipse(ex, ey, 40, 50, BROWN)
+        disc(ex - 13, ey - 17, 13, WHITE)
+        disc(ex + 14, ey + 16, 5, WHITE)
+        arc(ex, ey, 54, 195, 345, GOLD_DARK, 7)
+        brow_y = ey - 12 if sx < 0 else ey - 4
+        arc(ex, brow_y, 72, 200, 340, GOLD_DEEP, 9)
+    # Nose.
+    nx, ny = local(0, 52)
+    rellipse(nx, ny, 56, 38, TILT, BROWN)
+    ellipse(nx - 16, ny - 12, 14, 8, BROWN_SOFT)
+    disc(nx - 20, ny + 8, 6, NOSTRIL)
+    disc(nx + 20, ny + 8, 6, NOSTRIL)
+    # Philtrum + smile.
+    px, py = local(6, 88)
+    polyline([(nx, ny + 34), (px, py)], BROWN, 5)
+    sx_, sy_ = local(10, 100)
+    arc(sx_, sy_, 58, 20, 160, BROWN, 7)
+    # Tongue peeking below the smile.
+    tx, ty = local(18, 148)
+    rellipse(tx, ty, 30, 40, TILT + 8, PINK)
+    polyline([(tx - 4, ty - 28), (tx + 2, ty + 30)], PINK_DARK, 4)
+    # Blush.
+    for sx in (-155, 155):
+        bx, by = local(sx, 88)
+        ellipse(bx, by, 46, 28, BLUSH, alpha=0.32)
+
+    # 9. Fur: forehead tuft crossing the crown edge. (Cheek strokes were
+    # cut in cold review: on the face they read as scratches, not fur.)
+    for (x, y, deg) in [(452, 130, -45), (500, 120, -8), (550, 130, 38)]:
+        fur_stroke(x, y, deg, 58, 7, GOLD_DARK)
+
+
+def postprocess():
+    """Downsample 2x2 box average, then warm top-left light + vignette."""
+    out = bytearray(W * H * 3)
+    for y in range(H):
+        sy = y * 2
+        row0 = sy * S * 3
+        row1 = row0 + S * 3
+        for x in range(W):
+            sx = x * 2
+            i0 = row0 + sx * 3
+            i1 = i0 + 3
+            j0 = row1 + sx * 3
+            j1 = j0 + 3
+            r = (buf[i0] + buf[i1] + buf[j0] + buf[j1]) // 4
+            g = (buf[i0 + 1] + buf[i1 + 1] + buf[j0 + 1] + buf[j1 + 1]) // 4
+            b = (buf[i0 + 2] + buf[i1 + 2] + buf[j0 + 2] + buf[j1 + 2]) // 4
+            dx = (x - 380) / 1100.0
+            dy = (y - 280) / 1100.0
+            k = 1.0 - math.sqrt(dx * dx + dy * dy)
+            if k > 0:
+                r = min(255, int(r + 6 * k))
+                g = min(255, int(g + 3 * k))
+            vx = (x - 512) / 512.0
+            vy = (y - 512) / 512.0
+            f = 1.0 - 0.05 * (vx * vx + vy * vy) / 2.0
+            # Quantize to even values: max error 1 per channel (invisible),
+            # but far fewer distinct bytes for zlib (tie-break is bytes).
+            o = (y * W + x) * 3
+            out[o] = min(254, ((int(r * f) + 1) // 2) * 2)
+            out[o + 1] = min(254, ((int(g * f) + 1) // 2) * 2)
+            out[o + 2] = min(254, ((int(b * f) + 1) // 2) * 2)
+    return out
 
 
 def write_png(rgb, path):
-    raw = b"".join(b"\x00" + rgb[y * SIZE * 3:(y + 1) * SIZE * 3]
-                   for y in range(SIZE))
+    # Filter 0 for every row: measured best for this flat art (61.5 KB vs
+    # 76.2 KB with filter 2), and the bytes stay deterministic.
+    raw = bytearray()
+    stride = W * 3
+    for y in range(H):
+        raw.append(0)
+        raw += rgb[y * stride:(y + 1) * stride]
+    comp = zlib.compress(bytes(raw), 9)
 
-    def chunk(kind, data):
-        c = struct.pack(">I", len(data)) + kind + data
-        return c + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF)
+    def chunk(typ, data):
+        c = struct.pack(">I", len(data)) + typ + data
+        return c + struct.pack(">I", zlib.crc32(typ + data) & 0xFFFFFFFF)
 
-    png = b"\x89PNG\r\n\x1a\n"
-    png += chunk(b"IHDR", struct.pack(">IIBBBBB", SIZE, SIZE, 8, 2, 0, 0, 0))
-    png += chunk(b"IDAT", zlib.compress(raw, 9))
-    png += chunk(b"IEND", b"")
+    ihdr = struct.pack(">IIBBBBB", W, H, 8, 2, 0, 0, 0)
+    png = (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr)
+           + chunk(b"IDAT", comp) + chunk(b"IEND", b""))
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "wb") as f:
         f.write(png)
@@ -352,14 +348,11 @@ def write_png(rgb, path):
 
 
 def main():
-    out = os.environ.get("ENTRY_OUT", "/output/entry.png")
-    c = Canvas(W)
-    draw(c)
-    rgb = downsample(c)
-    n = write_png(rgb, out)
-    print(f"wrote {out} ({n} bytes, {SIZE}x{SIZE})")
-    return 0
+    draw()
+    rgb = postprocess()
+    n = write_png(rgb, OUT)
+    print("wrote %s: %dx%d, %d bytes" % (OUT, W, H, n))
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    main()
