@@ -1,4 +1,4 @@
-# Milo, the Golden Puppy — Cutest Dog Picture Showdown
+# Milo v3, the Golden Puppy — Cutest Dog Picture Showdown
 
 [![make.fun](https://make.fun/badge/u-mfnakmal-cutest-dog-picture-showdown-8c1cf79d.svg)](https://make.fun/c/u-mfnakmal-cutest-dog-picture-showdown-8c1cf79d)
 [![rank](https://make.fun/badge/u-mfnakmal-cutest-dog-picture-showdown-8c1cf79d/kiroroai/u-mfnakmal-cutest-dog-picture-showdown-8c1cf79d/rank.svg)](https://make.fun/c/u-mfnakmal-cutest-dog-picture-showdown-8c1cf79d)
@@ -9,11 +9,14 @@ An entry for the [Cutest Dog Picture Showdown](https://make.fun/c/u-mfnakmal-cut
 ## The picture
 
 `main.py` draws one original portrait of a golden puppy, Milo, mid
-head-tilt and waving hello: big glossy eyes with catchlights, a gentle
-smile with a peeking tongue, floppy ears, a knitted red scarf, one front
-paw raised in a wave, and his red yarn ball resting at his side, on a
-warm cream background. The dog is the single clear subject, drawn
-entirely in code. No external images, no text, no watermark.
+head-tilt and waving hello: big lifelike eyes with radial-shaded irises
+and layered catchlights, a gentle smile with a peeking tongue, floppy
+ears, flowing fur texture across the face, warm directional light from
+the upper right with a soft rim on the right edge, a knitted red scarf,
+one front paw raised in a wave with clear toes, and his small red yarn
+ball resting quietly at his side, on a warm cream background. The dog is
+the single clear subject, drawn entirely in code. No external images, no
+text, no watermark.
 
 ## How it works
 
